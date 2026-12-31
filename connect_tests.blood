@@ -1,0 +1,68 @@
+namespace codex
+
+test "verified HTTPS refuses non-HTTPS, invalid URLs, userinfo and localhost" {
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
+        std.sys.Poll.Test, std.sys.Clock.Fixed, std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
+    } {
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        source.cancel()
+        for url in [
+            "http://example.invalid/", "ftp://example.invalid/", "https:///",
+            "https://user:pass@example.invalid/", "https://@example.invalid/", "https://LOCALHOST:8443/"
+        ] {
+            let req = http.ClientRequest.get(url)
+            let result = try {
+                let stream = connect_https(mut req, source.token())?
+                http.Tls.close(move stream)
+            }
+            assert result is .Err(.Destination)
+        }
+    }
+}
+
+test "verified HTTPS refuses a mismatched fixed destination" {
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
+        std.sys.Poll.Test, std.sys.Clock.Fixed, std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
+    } {
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        source.cancel()
+        let req = http.ClientRequest.get("https://other.invalid/")
+        let result = try {
+            let stream = connect_verified(.Some("expected.invalid"), mut req, source.token())?
+            http.Tls.close(move stream)
+        }
+        assert result is .Err(.Destination)
+    }
+}
+
+test "verified HTTPS stops before DNS when cancelled or out of time" {
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
+        std.sys.Poll.Test, std.sys.Clock.Test, std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
+    } {
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        // The URL parser accepts this name, but Secure.lookup rejects names over 253 bytes.
+        // A call that reaches the resolver would return Unavailable, not Timeout or Cancelled.
+        let host = std.text.repeat("a", 254)
+        let req = http.ClientRequest.get("https://$host/")
+        req.timeout.connect_ms = 1
+        std.sys.Clock.TestControl.set_step(std.time.Duration { ns: 1_000_000 })
+        let expired = try {
+            let stream = connect_https(mut req, source.token())?
+            http.Tls.close(move stream)
+        }
+        assert expired is .Err(.Timeout)
+
+        source.cancel()
+        let stopped = try {
+            let stream = connect_https(mut req, source.token())?
+            http.Tls.close(move stream)
+        }
+        assert stopped is .Err(.Cancelled)
+    }
+}

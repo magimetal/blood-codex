@@ -49,16 +49,33 @@ priv fn candidates(ips: Vec<str>, port: u16, fixture: bool) -> Vec<std.sys.Socke
     result
 }
 
-priv fn connect_verified(host: str, mut req: http.ClientRequest, cancel: std.tasks.CancelToken) -> http.TlsStream
+/// Connect to the request URL with `Verified` installed as the TLS provider.
+/// Takes the dial and verification name from the URL. Only HTTPS without userinfo is allowed.
+/// Localhost is reserved for Codex fixtures. On success, pass the same request and the
+/// returned stream to `http.HttpStream.open_tls_with_cancel`. The connect time is deducted
+/// from a nonzero request total timeout.
+pub fn connect_https(mut req: http.ClientRequest, cancel: std.tasks.CancelToken) -> http.TlsStream
+    needs { Web } fails { Failure } {
+    connect_verified(.None, mut req, cancel)?
+}
+
+priv fn connect_verified(expected: Option<str>, mut req: http.ClientRequest, cancel: std.tasks.CancelToken) -> http.TlsStream
     needs { Web } fails { Failure } {
     let start = std.sys.Clock.now()
     let ms: u64 = 10_000
     if req.timeout.connect_ms > 0 { ms = std.num.min(ms, req.timeout.connect_ms) }
     if req.timeout.total_ms > 0 { ms = std.num.min(ms, req.timeout.total_ms) }
     let deadline = start.saturating_add(ms * 1_000_000)
+    // The HTTP parser also rejects userinfo, including an empty userinfo before '@'.
     let url = http.parse_url(req.url) ?? fail Failure.Destination
+    if url.scheme != .Https { fail Failure.Destination }
+    let host = url.host
+    if expected is .Some(name) && host != name { fail Failure.Destination }
+    let fixture = host == "localhost"
+    if fixture && expected.is_none() { fail Failure.Destination }
+    let _ = remaining(deadline, cancel)?
     let ips = addresses(host, cancel, deadline)?
-    let batch = candidates(ips, url.port, host == "localhost")?
+    let batch = candidates(ips, url.port, fixture)?
     for i in 0..batch.len() {
         let left = remaining(deadline, cancel)?
         let until = deadline - left + left / (batch.len() - i)
