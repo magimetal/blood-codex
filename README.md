@@ -75,9 +75,11 @@ Use `Client` for login, discovery and replies. For offline work, pass catalog JS
 
 Helpers that call the network methods can declare `needs { codex.Web, std.sys.Fs }`. Install `Secure` and `Verified` at the executable root as shown above. Leave native handles and credential writes to the client. Never log `Tokens` or serialized credentials.
 
-For a custom HTTPS request, call `codex.connect_https(mut req, cancel)` with `codex.Web` and the `Secure` and `Verified` providers shown above. It uses the URL host for both DNS and certificate name verification. It rejects non-HTTPS URLs, userinfo and `localhost`. Only Codex's internal fixtures retain the verified `localhost` path.
+For a custom HTTPS request, call `codex.connect_https(mut req, cancel)` with `codex.Web` and the `Secure` and `Verified` providers shown above. Use an HTTPS URL with an ASCII DNS name (use Punycode for internationalized names) and no userinfo. The call rejects IP literals and refuses `localhost` by default. It returns `Failure.Unavailable` if the live backend is not ready. For tests only, pass `true` as the third argument (`allow_loopback`). This mode accepts only `https://localhost:<port>`, skips DNS and dials `127.0.0.1`. It still verifies the certificate chain and `localhost` name against the roots supplied to `Verified`.
 
-The connect checks cancellation during DNS, TCP and TLS. It checks the full DNS batch before dialing and uses only global IPv4 addresses. The connect budget is 10 seconds or the shorter nonzero request connect or total timeout. The call deducts elapsed connect time from a nonzero total timeout. Pass the same request, returned stream and cancel token to `http.HttpStream.open_tls_with_cancel` under the same TLS provider. If you do not hand off the stream, close it with `http.Tls.close`. The connect does not send the HTTP request or fall back to another transport.
+The call checks cancellation during DNS, TCP and TLS. For live connects, it checks the full DNS batch before dialing and uses only global IPv4 addresses. The connect budget is 10 seconds or the shorter nonzero request connect or total timeout. The call deducts elapsed connect time from a nonzero total timeout. It sends no HTTP request and does not fall back to another transport.
+
+Pass the same request, returned stream and cancel token to `http.HttpStream.open_tls_with_cancel` under the same TLS provider. The HTTP method consumes the TLS stream even on error and rejects a URL host that differs from the verified peer name. If you stop before handing off the stream, close it yourself with `http.Tls.close(move stream)`.
 
 ## Request a speed
 

@@ -10,11 +10,35 @@ test "verified HTTPS refuses non-HTTPS, invalid URLs, userinfo and localhost" {
         source.cancel()
         for url in [
             "http://example.invalid/", "ftp://example.invalid/", "https:///",
-            "https://user:pass@example.invalid/", "https://@example.invalid/", "https://LOCALHOST:8443/"
+            "https://user:pass@example.invalid/", "https://@example.invalid/", "https://LOCALHOST:8443/",
+            "https://localhost.:8443/", "https://192.0.2.1/", "https://[2001:db8::1]/",
+            "https://127.1/", "https://2130706433/", "https://0x7f000001/", "https://01.2.3.4/"
         ] {
             let req = http.ClientRequest.get(url)
             let result = try {
                 let stream = connect_https(mut req, source.token())?
+                http.Tls.close(move stream)
+            }
+            assert result is .Err(.Destination)
+        }
+    }
+}
+
+test "verified HTTPS fixture mode requires localhost with an explicit port" {
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
+        std.sys.Poll.Test, std.sys.Clock.Fixed, std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
+    } {
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        source.cancel()
+        for url in [
+            "https://localhost/", "https://localhost:/", "https://localhost:0/",
+            "https://127.0.0.1:8443/", "https://example.invalid:8443/"
+        ] {
+            let req = http.ClientRequest.get(url)
+            let result = try {
+                let stream = connect_https(mut req, source.token(), true)?
                 http.Tls.close(move stream)
             }
             assert result is .Err(.Destination)
@@ -46,10 +70,7 @@ test "verified HTTPS stops before DNS when cancelled or out of time" {
     } {
         let source = std.tasks.CancelSource.new()
         defer std.tasks.CancelSource.close(move source)
-        // The URL parser accepts this name, but Secure.lookup rejects names over 253 bytes.
-        // A call that reaches the resolver would return Unavailable, not Timeout or Cancelled.
-        let host = std.text.repeat("a", 254)
-        let req = http.ClientRequest.get("https://$host/")
+        let req = http.ClientRequest.get("https://example.invalid/")
         req.timeout.connect_ms = 1
         std.sys.Clock.TestControl.set_step(std.time.Duration { ns: 1_000_000 })
         let expired = try {
@@ -64,5 +85,53 @@ test "verified HTTPS stops before DNS when cancelled or out of time" {
             http.Tls.close(move stream)
         }
         assert stopped is .Err(.Cancelled)
+    }
+}
+
+// Simulate a completed TLS handshake. The native probes cover certificate verification.
+priv layer FixturePeer(cap: http.TlsMintCap): http.Tls needs { std.sys.Net } {
+    fn connect(_fd: u64, _config: http.TlsConnectConfig) -> http.TlsOpened fails { http.ClientError } {
+        fail tls_error(.Protocol)
+    }
+    fn connect_start(fd: u64, config: http.TlsConnectConfig) -> http.TlsStream fails { http.ClientError } {
+        if config.server_name != "localhost" { fail tls_error(.HostnameMismatch) }
+        http.TlsStream.mint(cap, fd.to_u32(), 0)
+    }
+    fn handshake_within(_stream: http.TlsStream, _timeout: Option<u64>) -> Option<http.TlsAlpn> fails { http.ClientError } {
+        .Some(.None)
+    }
+    fn peer_info(_stream: http.TlsStream) -> http.TlsPeerInfo fails { http.ClientError } {
+        http.TlsPeerInfo { server_name: "localhost", alpn: .None }
+    }
+    fn read_within(_stream: http.TlsStream, _max: u64, _timeout: Option<u64>) -> Option<Vec<u8>> fails { http.ClientError } {
+        fail tls_error(.Protocol)
+    }
+    fn write_some_within(_stream: http.TlsStream, _data: [u8], _timeout: Option<u64>) -> Option<u64> fails { http.ClientError } {
+        fail tls_error(.Protocol)
+    }
+    fn close(move stream: http.TlsStream) {
+        if http.TlsStream.unpack(cap, move stream) is .Some((slot, _)) { std.sys.Net.close_quiet(std.os.from_raw(slot.to_i32())) }
+    }
+}
+
+test "HTTP handoff refuses a different URL host before writing" {
+    let cap = http.TlsIssuer.next()
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.NetEnv,
+        std.tasks.PoolTasks, Secure, FixturePeer(cap)
+    } {
+        let addr = std.sys.SocketAddr.parse("127.0.0.1:443")?
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        let req = http.ClientRequest.get("https://localhost:443/")
+        let stream = connect_https(mut req, source.token(), true)?
+        let different = http.ClientRequest.get("https://other.invalid:443/")
+        let result = try {
+            let response = http.HttpStream.open_tls_with_cancel(move stream, different, http.StreamConfig.default(), source.token())?
+            http.HttpStream.close(move response)
+        }
+        assert result is .Err(.Request { kind: .Tls { kind: .HostnameMismatch, .. }, .. })
     }
 }
