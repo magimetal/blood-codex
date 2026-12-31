@@ -87,11 +87,15 @@ priv struct Pool {
     priv slots: Vec<Option<Connection>> = []
 }
 
-priv fn start(pool: std.sync.Shared<std.sync.Mutex<Pool>>, fd: u64, config: http.TlsConnectConfig, roots: str) -> http.TlsStream
-    needs { Secure, std.sys.Clock } fails { http.ClientError } {
+priv fn start(pool: std.sync.Shared<std.sync.Mutex<Pool>>, move fd: std.os.Fd, config: http.TlsConnectConfig, roots: str) -> Result<http.TlsStream, http.TlsConnectError>
+    needs { Secure, std.sys.Clock } {
     let deadline = std.sys.Clock.now().saturating_add((if config.timeout_ms == 0 { 10_000u64 } else { config.timeout_ms }).saturating_mul(1_000_000))
-    let raw = Secure.open(Handle { raw: fd }, config.server_name, roots)
-    if raw == 0 { fail tls_error(.Disabled) }
+    let socket = fd.borrow().raw_fd()
+    if socket < 0 { return .Err(http.TlsConnectError { fd: move fd, error: tls_error(.Disabled) }) }
+    let raw = Secure.open(Handle { raw: socket.to_u64() }, config.server_name, roots)
+    if raw == 0 { return .Err(http.TlsConnectError { fd: move fd, error: tls_error(.Disabled) }) }
+    // Secure.close owns the descriptor after a successful Secure.open.
+    let _ = std.os.into_raw(move fd)
     let (cap, index) = pool.with_mutex { mut p =>
         let slot = p.slots.len()
         for i in 0..slot { if p.slots[i].is_none() { slot = i; break } }
@@ -99,7 +103,7 @@ priv fn start(pool: std.sync.Shared<std.sync.Mutex<Pool>>, fd: u64, config: http
         p.slots[slot] = .Some(Connection { handle: Handle { raw }, host: config.server_name.clone(), deadline })
         (p.issuer, slot)
     }
-    http.TlsStream.mint(cap, index.to_u32(), 0)
+    .Ok(http.TlsStream.mint(cap, index.to_u32(), 0))
 }
 
 priv fn lookup(pool: std.sync.Shared<std.sync.Mutex<Pool>>, s: http.TlsStream) -> (u64, Connection) fails { http.ClientError } {
@@ -127,12 +131,12 @@ pub layer Verified(roots: str): http.Tls needs { Secure, std.sys.Clock } {
     let pool: std.sync.Shared<std.sync.Mutex<Pool>> = std.sync.Shared.new_mutex(Pool { issuer: http.TlsIssuer.next() })
     defer drain(move pool)
 
-    fn connect(_fd: u64, _config: http.TlsConnectConfig) -> http.TlsOpened fails { http.ClientError } {
-        // This adapter only supports cancellable streaming. Caller still owns fd.
-        fail tls_error(.Disabled)
+    fn connect(move fd: std.os.Fd, _config: http.TlsConnectConfig) -> Result<http.TlsOpened, http.TlsConnectError> {
+        // This adapter only supports cancellable streaming. Return the socket to the caller.
+        .Err(http.TlsConnectError { fd: move fd, error: tls_error(.Disabled) })
     }
-    fn connect_start(fd: u64, config: http.TlsConnectConfig) -> http.TlsStream fails { http.ClientError } {
-        start(pool, fd, config, roots)?
+    fn connect_start(move fd: std.os.Fd, config: http.TlsConnectConfig) -> Result<http.TlsStream, http.TlsConnectError> {
+        start(pool, move fd, config, roots)
     }
     fn handshake_within(s: http.TlsStream, timeout: Option<u64>) -> Option<http.TlsAlpn> fails { http.ClientError } {
         let (index, c) = lookup(pool, s)?

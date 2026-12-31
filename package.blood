@@ -4,7 +4,7 @@
 Package {
     name: "codex"
     version: "0.1.0"
-    toolchain: "0.0.27"
+    toolchain: "0.0.29"
     deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     // `.Process` is only for `http`, which declares it. This package starts no process.
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -15,6 +15,8 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["codex_ssl_*"]
-        common: Link { c_sources: ["secure.c"] }
+        links: [
+            Link { c_sources: ["secure.c"] }
+        ]
     }
 }

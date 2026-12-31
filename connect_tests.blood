@@ -101,14 +101,44 @@ test "verified HTTPS returns cancellation or timeout before connecting" {
     }
 }
 
+test "verified HTTPS closes the returned socket when TLS setup fails" {
+    provide {
+        std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.NetEnv,
+        std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
+    } {
+        let addr = std.sys.SocketAddr.parse("127.0.0.1:443")?
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        let req = http.ClientRequest.get("https://localhost:443/")
+        // A virtual socket cannot be handed to OpenSSL. Keep it in SimNet for cleanup.
+        let result = try {
+            let stream = connect_https(mut req, source.token(), true)?
+            http.Tls.close(move stream)
+        }
+        assert result is .Err(.Unavailable)
+        // SimNet queued one server-side socket; only that socket and its listener remain.
+        let accepted = std.sys.Net.accept(listener)?
+        std.sys.Net.close_quiet(move accepted)
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}
+
 // Simulate a completed TLS handshake. The native probes cover certificate verification.
 priv layer FixturePeer(cap: http.TlsMintCap): http.Tls needs { std.sys.Net } {
-    fn connect(_fd: u64, _config: http.TlsConnectConfig) -> http.TlsOpened fails { http.ClientError } {
-        fail tls_error(.Protocol)
+    fn connect(move fd: std.os.Fd, _config: http.TlsConnectConfig) -> Result<http.TlsOpened, http.TlsConnectError> {
+        .Err(http.TlsConnectError { fd: move fd, error: tls_error(.Protocol) })
     }
-    fn connect_start(fd: u64, config: http.TlsConnectConfig) -> http.TlsStream fails { http.ClientError } {
-        if config.server_name != "localhost" { fail tls_error(.HostnameMismatch) }
-        http.TlsStream.mint(cap, fd.to_u32(), 0)
+    fn connect_start(move fd: std.os.Fd, config: http.TlsConnectConfig) -> Result<http.TlsStream, http.TlsConnectError> {
+        if config.server_name != "localhost" {
+            return .Err(http.TlsConnectError { fd: move fd, error: tls_error(.HostnameMismatch) })
+        }
+        let .Some(slot) = fd.borrow().virtual_id() else {
+            return .Err(http.TlsConnectError { fd: move fd, error: tls_error(.Protocol) })
+        }
+        let _ = std.os.into_raw(move fd)
+        .Ok(http.TlsStream.mint(cap, slot, 0))
     }
     fn handshake_within(_stream: http.TlsStream, _timeout: Option<u64>) -> Option<http.TlsAlpn> fails { http.ClientError } {
         .Some(.None)
@@ -123,7 +153,9 @@ priv layer FixturePeer(cap: http.TlsMintCap): http.Tls needs { std.sys.Net } {
         fail tls_error(.Protocol)
     }
     fn close(move stream: http.TlsStream) {
-        if http.TlsStream.unpack(cap, move stream) is .Some((slot, _)) { std.sys.Net.close_quiet(std.os.from_raw(slot.to_i32())) }
+        let .Some((slot, _)) = http.TlsStream.unpack(cap, move stream) else { return }
+        let assert .Some(fd) = std.os.Fd.virtual(slot)
+        std.sys.Net.close_quiet(move fd)
     }
 }
 

@@ -41,7 +41,7 @@ def validate_install(manifest):
     expected = f'''Package {{
         name: "demo"
         entry: "demo.main"
-        toolchain: "0.0.27"
+        toolchain: "0.0.29"
         caps: {CAPS}
         deps: [Dep {{ name: "codex", source: .Git {{
             url: "{URL}"
@@ -116,7 +116,8 @@ def main():
     # No ambient Git URL rewrites, credential helpers, Blood overrides or package cache.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BLOOD_"))}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-               GIT_ALLOW_PROTOCOL="https:file" if args.local else "https", BLOOD_TOOLCHAIN_AUTO="0")
+               GIT_ALLOW_PROTOCOL="https:file" if args.local else "https",
+               BLOOD_TOOLCHAIN="0.0.29", BLOOD_TOOLCHAIN_AUTO="0")
 
     def git(*argv):
         return subprocess.check_output(["git", *argv], cwd=ROOT, env=env, text=True)
@@ -145,7 +146,7 @@ def main():
             bare = folder / "source.git"
             url = bare.as_uri()
             if "%" in url:
-                raise SystemExit("Blood 0.0.27 needs a TMPDIR without spaces or special characters for local Git")
+                raise SystemExit("Use a TMPDIR without spaces or special characters for the local Git fixture")
             git("clone", "--quiet", "--bare", "--no-local", str(ROOT), str(bare))
             manifest = manifest.replace(f'"{URL}"', f'"{url}"')
             env["BLOOD_PKG_ALLOW_LOCAL"] = "1"
