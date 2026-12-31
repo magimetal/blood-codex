@@ -49,16 +49,69 @@ priv fn candidates(ips: Vec<str>, port: u16, fixture: bool) -> Vec<std.sys.Socke
     result
 }
 
-priv fn connect_verified(host: str, mut req: http.ClientRequest, cancel: std.tasks.CancelToken) -> http.TlsStream
+priv fn dns_name(host: str) -> bool {
+    // DNS-SD appends the root dot. Keep the URL name unchanged for TLS verification.
+    if host.ends_with(".") { return false }
+    let ascii = std.url.domain_to_ascii_with(host, std.url.IdnaOptions { use_std3_ascii_rules: true, check_hyphens: false }) ?? return false
+    if ascii != host { return false }
+    let labels = host.split(".")
+    for label in labels {
+        if label.starts_with("-") || label.ends_with("-") { return false }
+        // Keep the strict hyphen checks on the decoded form of an A-label.
+        if label.starts_with("xn--") {
+            let _ = std.url.domain_to_ascii_with(label, std.url.IdnaOptions { use_std3_ascii_rules: true }) ?? return false
+        }
+    }
+    // Neither ordinary nor legacy numeric IPv4 spellings are DNS names.
+    let last = labels[labels.len() - 1]
+    let hex = last.starts_with("0x")
+    let digits: [u8] = if hex { last[2..] } else { last }
+    for b in digits {
+        if !(if hex { std.text.is_ascii_hexdigit(b) } else { std.text.is_ascii_digit(b) }) { return true }
+    }
+    false
+}
+
+/// Connect to the request URL with `Verified` installed as the TLS provider.
+/// The URL must use HTTPS and a DNS name, without userinfo. For tests only,
+/// `allow_loopback` accepts only localhost with an explicit port and still verifies TLS.
+/// Pass the same request to `http.HttpStream.open_tls_with_cancel`, which consumes the stream.
+/// If you stop before handoff, close the stream with `http.Tls.close`. The connect time is
+/// deducted from a nonzero request total timeout.
+pub fn connect_https(mut req: http.ClientRequest, cancel: std.tasks.CancelToken, allow_loopback: bool = false) -> http.TlsStream
+    needs { Web } fails { Failure } {
+    connect_verified(.None, mut req, cancel, allow_loopback)?
+}
+
+priv fn connect_verified(expected: Option<str>, mut req: http.ClientRequest, cancel: std.tasks.CancelToken, allow_loopback: bool = false) -> http.TlsStream
     needs { Web } fails { Failure } {
     let start = std.sys.Clock.now()
     let ms: u64 = 10_000
     if req.timeout.connect_ms > 0 { ms = std.num.min(ms, req.timeout.connect_ms) }
     if req.timeout.total_ms > 0 { ms = std.num.min(ms, req.timeout.total_ms) }
     let deadline = start.saturating_add(ms * 1_000_000)
+    // The HTTP parser also rejects userinfo, including an empty userinfo before '@'.
     let url = http.parse_url(req.url) ?? fail Failure.Destination
+    if url.scheme != .Https { fail Failure.Destination }
+    let host = url.host
+    if expected is .Some(name) && host != name { fail Failure.Destination }
+    let fixture = host == "localhost"
+    if expected.is_none() {
+        let view = std.url.parse_view(req.url) ?? fail Failure.Destination
+        if !std.text.eq_ignore_ascii_case(view.host, host) { fail Failure.Destination }
+        if allow_loopback {
+            if !fixture || view.port.is_none() { fail Failure.Destination }
+        } else {
+            if fixture || !dns_name(host) { fail Failure.Destination }
+        }
+    }
+    let _ = remaining(deadline, cancel)?
+    if expected.is_none() && !fixture {
+        if !live_ready() { fail Failure.Unavailable }
+        let _ = remaining(deadline, cancel)?
+    }
     let ips = addresses(host, cancel, deadline)?
-    let batch = candidates(ips, url.port, host == "localhost")?
+    let batch = candidates(ips, url.port, fixture)?
     for i in 0..batch.len() {
         let left = remaining(deadline, cancel)?
         let until = deadline - left + left / (batch.len() - i)

@@ -73,7 +73,7 @@ priv fn open(c: Client, move req: http.ClientRequest, cancel: std.tasks.CancelTo
         before_submit(c, kind, cancel)?
         provide { Resolved(host, host) } { try http.HttpStream.open_with_cancel(req, c.stream_config(), cancel) }
     } else {
-        let stream = connect_verified(host, mut req, cancel)?
+        let stream = connect_verified(.Some(host.clone()), mut req, cancel)?
         before_submit(c, kind, cancel) catch {
             e => { http.Tls.close(move stream); fail e }
         }
