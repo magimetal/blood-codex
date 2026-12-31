@@ -123,10 +123,13 @@ priv fn connect_verified(expected: Option<str>, mut req: http.ClientRequest, can
         let budget = remaining(deadline, cancel) catch {
             e => { std.sys.Net.close_quiet(move fd); fail e }
         }
-        let raw = std.os.into_raw(move fd)
         let config = http.TlsConnectConfig { server_name: host.clone(), alpn_h2: false, timeout_ms: (budget + 999_999) / 1_000_000 }
-        let stream = http.Tls.connect_start(raw.to_u64(), config) catch {
-            e => { std.sys.Net.close_quiet(std.os.from_raw(raw)); fail from_client(e) }
+        let stream = match http.Tls.connect_start(move fd, config) {
+            .Ok(stream) => move stream
+            .Err(http.TlsConnectError { fd, error }) => {
+                std.sys.Net.close_quiet(move fd)
+                fail from_client(error)
+            }
         }
         errdefer http.Tls.close(move stream)
         loop {

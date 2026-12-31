@@ -8,13 +8,13 @@ Source: [`magimetal/magi-code-blood`](https://github.com/magimetal/magi-code-blo
 
 ## Install
 
-This package supports Blood 0.0.27. For a standalone demo, save this as `package.blood` in an empty directory outside a workspace. Replace `FULL_COMMIT_SHA` with the full commit ID of the `blood-codex` revision you want to install. The example pins a commit, not a branch or tag. Run `blood pkg lock`. For an existing project, copy the dependency and grants into its configuration. In a workspace, put the grants in `workspace.blood`.
+This package supports Blood 0.0.29. For a standalone demo, save this as `package.blood` in an empty directory outside a workspace. Replace `FULL_COMMIT_SHA` with the full commit ID of the `blood-codex` revision you want to install. The example pins a commit, not a branch or tag. Run `blood pkg lock`. For an existing project, copy the dependency and grants into its configuration. In a workspace, put the grants in `workspace.blood`.
 
 ```blood
 Package {
     name: "demo"
     entry: "demo.main"
-    toolchain: "0.0.27"
+    toolchain: "0.0.29"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [Dep { name: "codex", source: .Git {
         url: "https://github.com/magimetal/blood-codex.git"
