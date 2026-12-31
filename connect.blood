@@ -52,10 +52,17 @@ priv fn candidates(ips: Vec<str>, port: u16, fixture: bool) -> Vec<std.sys.Socke
 priv fn dns_name(host: str) -> bool {
     // DNS-SD appends the root dot. Keep the URL name unchanged for TLS verification.
     if host.ends_with(".") { return false }
-    let ascii = std.url.domain_to_ascii_with(host, std.url.IdnaOptions { use_std3_ascii_rules: true }) ?? return false
+    let ascii = std.url.domain_to_ascii_with(host, std.url.IdnaOptions { use_std3_ascii_rules: true, check_hyphens: false }) ?? return false
     if ascii != host { return false }
-    // Neither ordinary nor legacy numeric IPv4 spellings are DNS names.
     let labels = host.split(".")
+    for label in labels {
+        if label.starts_with("-") || label.ends_with("-") { return false }
+        // Keep the strict hyphen checks on the decoded form of an A-label.
+        if label.starts_with("xn--") {
+            let _ = std.url.domain_to_ascii_with(label, std.url.IdnaOptions { use_std3_ascii_rules: true }) ?? return false
+        }
+    }
+    // Neither ordinary nor legacy numeric IPv4 spellings are DNS names.
     let last = labels[labels.len() - 1]
     let hex = last.starts_with("0x")
     let digits: [u8] = if hex { last[2..] } else { last }

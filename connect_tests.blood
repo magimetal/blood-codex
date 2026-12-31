@@ -1,5 +1,18 @@
 namespace codex
 
+test "verified HTTPS accepts DNS names with internal hyphens and valid A-labels" {
+    assert dns_name("api.example.com")
+    assert dns_name("ab--vllm.example.com")
+    assert dns_name("xn--bcher-kva.example.com")
+}
+
+test "verified HTTPS rejects leading and trailing label hyphens" {
+    assert !dns_name("api.-bad.example.com")
+    assert !dns_name("api.bad-.example.com")
+    // This A-label decodes to "-bücher"; the hyphen is only visible after decoding.
+    assert !dns_name("xn---bcher-4ya.example.com")
+}
+
 test "verified HTTPS refuses non-HTTPS, invalid URLs, userinfo and localhost" {
     provide {
         std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
@@ -63,7 +76,7 @@ test "verified HTTPS refuses a mismatched fixed destination" {
     }
 }
 
-test "verified HTTPS stops before DNS when cancelled or out of time" {
+test "verified HTTPS returns cancellation or timeout before connecting" {
     provide {
         std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimNet,
         std.sys.Poll.Test, std.sys.Clock.Test, std.tasks.PoolTasks, Secure, Verified(SYSTEM_CA)
