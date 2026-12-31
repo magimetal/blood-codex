@@ -149,6 +149,12 @@ def main():
             git("clone", "--quiet", "--bare", "--no-local", str(ROOT), str(bare))
             manifest = manifest.replace(f'"{URL}"', f'"{url}"')
             env["BLOOD_PKG_ALLOW_LOCAL"] = "1"
+            # Check the mutation before any Blood command runs.
+            with_app, count = re.subn(r"(?m)^([ 	]*deps: \[)",
+                                      r'\g<1>Dep { name: "magi.app" }, ', manifest)
+            if count != 1:
+                raise SystemExit('Cannot insert the magi.app negative control: '
+                                 'expected one "deps: [" field in Install.')
 
         demo = folder / "demo"
         demo.mkdir()
@@ -178,7 +184,7 @@ def main():
 
         if args.local:
             # The local fixture must not be able to resolve an unpinned app package.
-            package.write_text(manifest.replace("deps: [", 'deps: [Dep { name: "magi.app" }, ', 1), encoding="utf-8")
+            package.write_text(with_app, encoding="utf-8")
             result = blood("pkg", "lock", capture=True)
             if result.returncode == 0 or "magi.app" not in result.stdout:
                 raise SystemExit("Expected the source-free app dependency to fail resolution")

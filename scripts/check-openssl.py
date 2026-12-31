@@ -18,10 +18,14 @@ def run(*args, **kwargs):
 
 def certificate(prefix, tmp, name):
     cert, key = tmp / f"{name}.pem", tmp / f"{name}.key"
-    run(prefix / "bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}",
-        "-days", "1", "-out", cert, "-keyout", key, stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE)
+    try:
+        run(prefix / "bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}",
+            "-days", "1", "-out", cert, "-keyout", key, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True, errors="replace")
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"OpenSSL certificate creation failed for {name} (exit {error.returncode}):\n"
+                         f"{error.stderr.rstrip()}") from None
     return cert, key
 
 

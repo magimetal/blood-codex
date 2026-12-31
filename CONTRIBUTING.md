@@ -27,4 +27,11 @@ Keep `package.lock` tracked. If dependencies change, regenerate it with `blood p
 
 After pushing, run `python3 -B scripts/check-readme.py --public` from a clean checkout of the candidate. It runs the committed example in an independent project with a fresh package cache, an exact HTTPS pin and no URL remap. This verifies the candidate, not a release. Keep app integration in a disposable clone and report the exact library revision and both frozen build results.
 
+The package tests check retry classification and cancellation before submission. They do not run the Responses retry loop or cancel an active request or backoff. Those cases use the app’s offline [HTTPS harness](https://github.com/magimetal/magi-code-blood/blob/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f/scripts/check-https.py), which scripts replies and coordinates cancellation with the client:
+
+- `test_mixed_retries` checks the exact request count for mixed transient errors, with one token refresh and replay after a 401.
+- `test_replay` retries an interrupted stream and checks that only the accepted tool call takes effect, once.
+- `test_stop_models` stops a stalled model fetch, checks that the connection closes, then fetches models again.
+- `test_cancel` stops a stalled Responses request and checks that the connection closes. `test_backoff_stop` stops during a prolonged retry delay and checks that no second connection was opened before the stop.
+
 Use synthetic fixtures only. Do not sign in, call the provider, or bind port 1455. Keep app policy out of this library and preserve its [Apache-2.0 license](LICENSE). Report skipped or refused checks in the PR.

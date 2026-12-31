@@ -33,7 +33,15 @@ The client needs a clock and scheduler for retries and cancellation, filesystem 
 
 Review [secure.c](secure.c) before granting `allow_ffi`. The native `codex_ssl_*` bindings use OpenSSL and macOS DNS-SD. Live connections require IPv4 and use `/etc/ssl/cert.pem`, not personal Keychain certificates.
 
-On Apple silicon macOS install Apple command line tools and run `brew install openssl`. Set `export BLOOD_CC="/absolute/path/to/trusted/checkout/scripts/openssl-cc"` before building the consumer. Use the executable script from the same commit. The wrapper uses Homebrew’s OpenSSL prefix unless you set `OPENSSL_PREFIX` to an absolute path to an installed SDK. The native adapter accepts OpenSSL 3 or 4. The standalone checks were exercised on macOS 27.0.1 arm64 with OpenSSL 4.1.1. Other OpenSSL versions, Intel macOS, Linux, Windows and clean-host setup are unverified. Without the wrapper, local builds use an unavailable stub and this example exits 2.
+On Apple silicon macOS, install Apple command line tools and run `brew install openssl`. Clone the library outside your consumer project. Use the same `FULL_COMMIT_SHA` as in `package.blood`. Review the source and wrapper at that commit before building.
+
+```sh
+git clone https://github.com/magimetal/blood-codex.git
+git -C blood-codex checkout --detach FULL_COMMIT_SHA
+export BLOOD_CC="$PWD/blood-codex/scripts/openssl-cc"
+```
+
+Return to your consumer directory in the same shell. The wrapper uses Homebrew’s OpenSSL prefix unless you set `OPENSSL_PREFIX` to an absolute path to an installed SDK. The native adapter accepts OpenSSL 3 or 4. The standalone checks were exercised on macOS 27.0.1 arm64 with OpenSSL 4.1.1. Other OpenSSL versions, Intel macOS, Linux, Windows and clean-host setup are unverified. Without the wrapper, local builds use an unavailable stub and this example exits 2.
 
 Use an installed SDK for Git dependencies. Blood checks native header locations for external packages. It rejected OpenSSL headers copied under a temporary directory even though they worked for local workspace builds.
 
@@ -101,6 +109,10 @@ Use a trusted private directory (0700). New locks start at 0600. A regular, empt
 The client retains Ready until it has verified the TLS connection and checked cancellation. It then atomically replaces credentials with a private pending record before handing that stream to HTTP. Concurrent callers wait for the writer. If no complete same-account replacement appears, start a new login. `client.sign_in_state()` distinguishes pending from missing. `client.is_signed_in()` returns false for both. Pending can also mean another process is still refreshing. Login replaces this record and sign-out removes it. Never restore an older file to retry refresh.
 
 An unreadable or corrupt record reports Unavailable. Storage failures identify the failed operation without printing a path. If a directory sync fails, the replacement or removal may already be visible. Check current state after fixing storage. Only failures before Pending publication preserve the old record by construction. See [recovery outcomes](https://github.com/magimetal/magi-code-blood/blob/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f/docs/secure-transport.md#credential-continuity-and-recovery).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and review guidance.
 
 ## License
 
