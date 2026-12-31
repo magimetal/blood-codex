@@ -1,0 +1,34 @@
+namespace codex
+
+@target(os: "macos")
+test "login uses the RFC 7636 S256 challenge encoding" {
+    provide { Secure, std.sys.MemFs, std.sys.Random.Fixed } {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        let digest = Vec.filled(32u64, 0u8)
+        assert Secure.digest(verifier, mut digest) == 1
+        let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        assert std.enc.base64_str(digest, .UrlNoPad) == expected
+
+        let client = Client { store: "/auth", allow_loopback: true }
+        let login = client.start_login()?
+        defer Login.discard(move login)
+        assert login.url.contains("&code_challenge_method=S256&")
+        assert Secure.digest(login.verifier, mut digest) == 1
+        let challenge = std.enc.base64_str(digest, .UrlNoPad)
+        assert login.url.contains("&code_challenge=$challenge&")
+    }
+}
+
+test "a stopped submission returns cancellation before storing a refresh marker" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let client = Client { store: "/auth" }
+        let tokens = Tokens { access: "synthetic", refresh: "synthetic", account_id: "dummy", expires_at_ms: 1 }
+        save_tokens(client, tokens)?
+        let source = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        source.cancel()
+        let original = identity_of(tokens)
+        assert (try before_submit(client, .Refresh { original }, source.token())) is .Err(.Cancelled)
+        assert load_tokens(client)?.access == "synthetic"
+    }
+}

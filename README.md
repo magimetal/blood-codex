@@ -33,13 +33,13 @@ The client needs a clock and scheduler for retries and cancellation, filesystem 
 
 Review [secure.c](secure.c) before granting `allow_ffi`. The native `codex_ssl_*` bindings use OpenSSL and macOS DNS-SD. Live connections require IPv4 and use `/etc/ssl/cert.pem`, not personal Keychain certificates.
 
-On Apple silicon macOS install Apple command line tools and run `brew install openssl`. Set `export BLOOD_CC="/absolute/path/to/trusted/checkout/scripts/openssl-cc"` before building the consumer. Use the executable script from the same commit. It gets the installation prefix from Homebrew at build time. Use OpenSSL 3 or 4. Without configuration, local builds use an unavailable stub and this example exits 2.
+On Apple silicon macOS install Apple command line tools and run `brew install openssl`. Set `export BLOOD_CC="/absolute/path/to/trusted/checkout/scripts/openssl-cc"` before building the consumer. Use the executable script from the same commit. The wrapper uses Homebrew’s OpenSSL prefix unless you set `OPENSSL_PREFIX` to an absolute path to an installed SDK. The native adapter accepts OpenSSL 3 or 4. The standalone checks were exercised on macOS 27.0.1 arm64 with OpenSSL 4.1.1. Other OpenSSL versions, Intel macOS, Linux, Windows and clean-host setup are unverified. Without the wrapper, local builds use an unavailable stub and this example exits 2.
 
 Use an installed SDK for Git dependencies. Blood checks native header locations for external packages. It rejected OpenSSL headers copied under a temporary directory even though they worked for local workspace builds.
 
 ## Example
 
-Save as `main.blood` and run `blood run`. This builds a request locally. It needs no sign-in and makes no network calls.
+Save as `main.blood`. Run `blood check` and then `blood run --release --frozen`. The example checks backend readiness and builds a request locally. The executable needs no sign-in and makes no network calls.
 
 ```blood
 namespace demo
