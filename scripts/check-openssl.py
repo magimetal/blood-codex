@@ -1,6 +1,7 @@
 """Run the native Codex probes with provisioned OpenSSL and private TLS fixtures."""
 
 import ctypes
+import json
 import os
 from pathlib import Path
 import re
@@ -80,6 +81,24 @@ def verify(probe, context, label, host, roots, result):
     print(f"PASS: {label}", flush=True)
 
 
+def probe_pool_drain():
+    with tempfile.TemporaryDirectory(prefix="codex-drain-") as directory:
+        tmp = Path(directory)
+        marker = tmp / "closed"
+        # Isolate the build cache and bake in the marker path. A stale object
+        # could only write its old marker, not the one this run checks.
+        env = {**os.environ, "BLOOD_CC": str(ROOT / "tests/count-tls-close-cc"),
+               "BLOOD_DB": str(tmp / "store"), "BLOOD_OBJ_CACHE": "0", "BLOOD_NO_VERDICT_CACHE": "1",
+               "CODEX_TLS_CLOSE_MARKER": json.dumps(str(marker), ensure_ascii=False)}
+        subprocess.run(["blood", "test", ".", "--offline", "-k", "native TLS pool drain closes a stream left open"],
+                       cwd=ROOT, env=env, check=True, timeout=150)
+        if not marker.is_file():
+            raise SystemExit("Blood TLS pool drain: native close counter did not write its marker")
+        if marker.read_bytes() != b"closed\n":
+            raise SystemExit("Blood TLS pool drain: invalid native close marker")
+    print("PASS: Blood TLS pool drain closes the socket once", flush=True)
+
+
 def main():
     prefix = Path(os.environ.get("OPENSSL_PREFIX") or subprocess.check_output(
         ["brew", "--prefix", "openssl"], text=True).strip())
@@ -112,12 +131,7 @@ def main():
         verify(probe, server, "untrusted peer", "localhost", wrong, -5)
         verify(probe, server, "missing CA file", "localhost", tmp / "absent.pem", 0)
 
-    # Run just the single-socket drain case with a counter on the adapter's close call site.
-    env = {**os.environ, "BLOOD_CC": str(ROOT / "tests/count-tls-close-cc"),
-           "BLOOD_NO_VERDICT_CACHE": "1"}
-    subprocess.run(["blood", "test", ".", "-k", "native TLS pool drain closes a stream left open"],
-                   cwd=ROOT, env=env, check=True, timeout=150)
-    print("PASS: Blood TLS pool drain closes the socket once", flush=True)
+    probe_pool_drain()
 
 
 if __name__ == "__main__":

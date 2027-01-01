@@ -137,38 +137,54 @@ test "native TLS pool drain closes a stream left open" {
 }
 
 @target(os: "macos")
+@timeout(ms: 85_000)
+test "native TLS adapter rejection releases its known socket once" {
+    provide { std.sys.Net.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.os.Libc, Secure } {
+        let peer = start_peer("wrong-name")?
+        defer std.sys.IoChild.abort(move peer)
+        let (port, roots) = peer_info(mut peer)?
+        let sentinel = provide { Verified(roots) } {
+            let fd = peer_socket(port)?
+            let raw = fd.borrow().raw_fd()
+            let result = try {
+                let stream = open_peer(move fd)?
+                http.Tls.close(move stream)
+            }
+            assert result is .Err(.Request { kind: .Tls { kind: .HostnameMismatch, .. }, .. })
+            assert fd_closed(raw)
+            let sentinel = std.sys.Net.socket(.V4, .Stream)?
+            errdefer std.sys.Net.close_quiet(move sentinel)
+            assert sentinel.borrow().raw_fd() == raw
+            assert peer.wait_within(4_000_000_000)? == .Some(.Code { code: 0 })
+            move sentinel
+        }
+        defer std.sys.Net.close_quiet(move sentinel)
+        assert !fd_closed(sentinel.borrow().raw_fd())
+    }
+}
+
+@target(os: "macos")
 @timeout(ms: 170_000)
 test "native TLS handshake rejection closes the socket before pool drain" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, Secure } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Secure } {
         let cases: Vec<(str, http.TlsErrorKind)> = [("wrong-name", .HostnameMismatch), ("untrusted", .BadCert)]
         for (mode, expected) in cases {
             let peer = start_peer(mode)?
             defer std.sys.IoChild.abort(move peer)
             let (port, roots) = peer_info(mut peer)?
-            let sentinel = provide { Verified(roots) } {
+            provide { Verified(roots) } {
                 let source = std.tasks.CancelSource.new()
                 defer std.tasks.CancelSource.close(move source)
                 let req = http.ClientRequest.get("https://localhost:$port/")
                 req.timeout.connect_ms = 3_000
-                // The dial allocates the next socket before it opens a poller.
-                let reservation = std.sys.Net.socket(.V4, .Stream)?
-                let raw = reservation.borrow().raw_fd()
-                std.sys.Net.close(move reservation)?
                 let result = try {
                     let stream = connect_https(mut req, source.token(), true)?
                     http.Tls.close(move stream)
                 }
                 let assert .Err(.Trust { kind }) = result
                 assert kind == expected
-                assert fd_closed(raw)
-                let sentinel = std.sys.Net.socket(.V4, .Stream)?
-                errdefer std.sys.Net.close_quiet(move sentinel)
-                assert sentinel.borrow().raw_fd() == raw
                 assert peer.wait_within(4_000_000_000)? == .Some(.Code { code: 0 })
-                move sentinel
             }
-            defer std.sys.Net.close_quiet(move sentinel)
-            assert !fd_closed(sentinel.borrow().raw_fd())
         }
     }
 }

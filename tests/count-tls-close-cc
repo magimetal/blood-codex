@@ -5,7 +5,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 for arg do
     case "$arg" in
         */secure.c|secure.c)
-            exec "$root/scripts/openssl-cc" -include "$root/tests/count-tls-close.h" "$@" ;;
+            exec "$root/scripts/openssl-cc" -include "$root/tests/count-tls-close.h" \
+                "-DCODEX_TLS_CLOSE_MARKER=${CODEX_TLS_CLOSE_MARKER:?}" "$@" ;;
     esac
 done
 exec "$root/scripts/openssl-cc" "$@"
