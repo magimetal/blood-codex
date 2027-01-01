@@ -90,7 +90,7 @@ def lock_records(text):
 def validate_lock(locked, library, url, pin):
     records = lock_records(locked)
     codex = records.pop("codex", {})
-    expected = {"name": '"codex"', "version": '"0.1.0"', "url": f'"{url}"', "commit": f'"{pin}"',
+    expected = {"name": '"codex"', "version": '"0.2.0"', "url": f'"{url}"', "commit": f'"{pin}"',
                 "caps": CAPS, "allow_ffi": "true", "deps": '["http"]'}
     digest = codex.pop("hash", "")
     path = codex.pop("path", '"."')
