@@ -3,6 +3,7 @@
 import ctypes
 import os
 from pathlib import Path
+import re
 import socket
 import ssl
 import subprocess
@@ -16,6 +17,16 @@ def run(*args, **kwargs):
     subprocess.run(args, cwd=ROOT, check=True, timeout=30, **kwargs)
 
 
+def certificate_progress(output):
+    # TimeoutExpired can carry bytes even in text mode. Only show progress lines,
+    # not diagnostics that can contain absolute paths or OpenSSL configuration.
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    lines = (output or "").splitlines()
+    progress = "\n".join(line for line in lines if re.fullmatch(r"[.+*\-]+", line))
+    return progress[-512:] or "(no safe OpenSSL progress output)"
+
+
 def certificate(prefix, tmp, name):
     cert, key = tmp / f"{name}.pem", tmp / f"{name}.key"
     try:
@@ -23,9 +34,12 @@ def certificate(prefix, tmp, name):
             "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}",
             "-days", "1", "-out", cert, "-keyout", key, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, text=True, errors="replace")
+    except subprocess.TimeoutExpired as error:
+        raise SystemExit(f"OpenSSL certificate creation timed out after 30 seconds for {name}:\n"
+                         f"{certificate_progress(error.stderr)}") from None
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"OpenSSL certificate creation failed for {name} (exit {error.returncode}):\n"
-                         f"{error.stderr.rstrip()}") from None
+                         f"{certificate_progress(error.stderr)}") from None
     return cert, key
 
 
