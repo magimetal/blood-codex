@@ -4,7 +4,7 @@
 Package {
     name: "codex"
     version: "0.1.0"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     // `.Process` is only for `http`, which declares it. This package starts no process.
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
