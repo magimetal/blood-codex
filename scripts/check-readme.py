@@ -41,7 +41,7 @@ def validate_install(manifest):
     expected = f'''Package {{
         name: "demo"
         entry: "demo.main"
-        toolchain: "0.0.29"
+        toolchain: "0.0.30"
         caps: {CAPS}
         deps: [Dep {{ name: "codex", source: .Git {{
             url: "{URL}"
@@ -117,7 +117,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BLOOD_"))}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_ALLOW_PROTOCOL="https:file" if args.local else "https",
-               BLOOD_TOOLCHAIN="0.0.29", BLOOD_TOOLCHAIN_AUTO="0")
+               BLOOD_TOOLCHAIN="0.0.30", BLOOD_TOOLCHAIN_AUTO="0")
 
     def git(*argv):
         try:
