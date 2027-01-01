@@ -2,9 +2,11 @@
 
 Source: [`magimetal/magi-code-blood`](https://github.com/magimetal/magi-code-blood/tree/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f) at `ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f`: `packages/codex`, `scripts/openssl-cc`, `tests/secure-readiness.c` and `tests/secure-unavailable.c`. See the [Magi reusable package catalog](https://github.com/magimetal/magi-code-blood#reusable-blood-packages).
 
-Use Blood 0.0.30, Python 3, Apple command line tools and Homebrew OpenSSL on Apple silicon macOS. Work on a branch from `origin/main` and run the commands from the repository root. Commit your changes before checking the branch range. Comparing `main` with itself checks nothing.
+Use Blood 0.0.30, Python 3, Apple command line tools and Homebrew OpenSSL on Apple silicon macOS. Work on a branch from `origin/main`. Commit your changes before checking the branch range. Comparing `main` with itself checks nothing.
 
 On macOS arm64, use Apple Clang 17+ or upstream Clang 18+. On Linux arm64, use Clang 18+ and set `BLOOD_CC` if it is not the default compiler. On Debian 12 arm64, use `clang-19` and `lld-19`. Targets other than non-Windows arm64 retain the Clang 16+ floor.
+
+Run these checks from the repository root:
 
 ```sh
 export BLOOD_TOOLCHAIN=0.0.30 BLOOD_TOOLCHAIN_AUTO=0
