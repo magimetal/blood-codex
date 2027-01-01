@@ -1,5 +1,5 @@
 #!/bin/sh
-# Instrument only the adapter, and only when the pool-drain probe selects this wrapper.
+# Instrument only the adapter, and only when a native close probe selects this wrapper.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 for arg do

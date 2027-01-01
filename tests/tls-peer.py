@@ -46,8 +46,9 @@ def main(mode):
                     with server.wrap_socket(transport, server_side=True):
                         if mode != "verified":
                             raise SystemExit("The client accepted an invalid peer")
-                except ssl.SSLError:
-                    if mode == "verified":
+                except (ssl.SSLError, ConnectionResetError):
+                    # Rejection can close with unread TLS records and reset the TCP socket.
+                    if mode not in ("wrong-name", "untrusted"):
                         raise
             try:
                 while peer.recv(4096):

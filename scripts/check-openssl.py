@@ -81,8 +81,8 @@ def verify(probe, context, label, host, roots, result):
     print(f"PASS: {label}", flush=True)
 
 
-def probe_pool_drain():
-    with tempfile.TemporaryDirectory(prefix="codex-drain-") as directory:
+def probe_native_close(test_name, label):
+    with tempfile.TemporaryDirectory(prefix="codex-native-close-") as directory:
         tmp = Path(directory)
         marker = tmp / "closed"
         # Isolate the build cache and bake in the marker path. A stale object
@@ -90,13 +90,13 @@ def probe_pool_drain():
         env = {**os.environ, "BLOOD_CC": str(ROOT / "tests/count-tls-close-cc"),
                "BLOOD_DB": str(tmp / "store"), "BLOOD_OBJ_CACHE": "0", "BLOOD_NO_VERDICT_CACHE": "1",
                "CODEX_TLS_CLOSE_MARKER": json.dumps(str(marker), ensure_ascii=False)}
-        subprocess.run(["blood", "test", ".", "--offline", "-k", "native TLS pool drain closes a stream left open"],
+        subprocess.run(["blood", "test", ".", "--offline", "-k", test_name],
                        cwd=ROOT, env=env, check=True, timeout=150)
         if not marker.is_file():
-            raise SystemExit("Blood TLS pool drain: native close counter did not write its marker")
+            raise SystemExit(f"{label}: native close counter did not write its marker")
         if marker.read_bytes() != b"closed\n":
-            raise SystemExit("Blood TLS pool drain: invalid native close marker")
-    print("PASS: Blood TLS pool drain closes the socket once", flush=True)
+            raise SystemExit(f"{label}: invalid native close marker")
+    print(f"PASS: {label} closes the socket once", flush=True)
 
 
 def main():
@@ -131,7 +131,8 @@ def main():
         verify(probe, server, "untrusted peer", "localhost", wrong, -5)
         verify(probe, server, "missing CA file", "localhost", tmp / "absent.pem", 0)
 
-    probe_pool_drain()
+    probe_native_close("native TLS pool drain closes a stream left open", "Blood TLS pool drain")
+    probe_native_close("native TLS adapter rejection releases its known socket once", "Blood TLS adapter rejection")
 
 
 if __name__ == "__main__":
