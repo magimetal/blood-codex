@@ -23,7 +23,7 @@ git diff --cached --check
 git diff --check origin/main...HEAD
 ```
 
-Keep `package.lock` tracked. If dependencies change, regenerate it with `blood pkg lock` and review and commit the diff. Keep the existing HTTP, scheduling and TLS approvals exact. The [README example](README.md#example) requires explicit Codex FFI opt-in. The compiler wrapper honors an absolute `OPENSSL_PREFIX` pointing to an installed OpenSSL SDK. The native probes use temporary certificates and never change the trust store.
+Keep `package.lock` tracked. If dependencies change, regenerate it with `blood pkg lock` and review and commit the diff. Keep the existing HTTP, scheduling and TLS approvals exact. The [README example](README.md#example) requires explicit Codex FFI opt-in. The compiler wrapper honors an absolute `OPENSSL_PREFIX` pointing to an installed OpenSSL SDK. The native probes and Blood TLS lifecycle tests use temporary certificates and never change the trust store. The Blood tests start a Python peer on an ephemeral IPv4 loopback port.
 
 After pushing, run `python3 -B scripts/check-readme.py --public` from a clean checkout of the candidate. It runs the committed example in an independent project with a fresh package cache, an exact HTTPS pin and no URL remap. This verifies the candidate, not a release. Keep app integration in a disposable clone and report the exact library revision and both frozen build results.
 
