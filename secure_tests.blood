@@ -9,7 +9,8 @@ priv fn start_peer(mode: str) -> std.sys.IoChild needs { std.sys.Process } fails
 priv fn peer_info(mut peer: std.sys.IoChild) -> (u16, str)
     needs { std.test.Asserts, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let output = std.bytes.Bytes.new()
-    let deadline = std.sys.Clock.now() + 10_000_000_000u64
+    // Allow 5 seconds for Homebrew and up to 30 per certificate (at most two).
+    let deadline = std.sys.Clock.now() + 70_000_000_000u64
     loop {
         let left = deadline.saturating_sub(std.sys.Clock.now())
         let n = peer.read_stdout_within(mut output, left)?
@@ -20,6 +21,12 @@ priv fn peer_info(mut peer: std.sys.IoChild) -> (u16, str)
             return (port.to_u16(), lines[1].clone())
         }
         if n == 0 {
+            match peer.wait_within(1_000_000_000)? {
+                .Some(.Code { code }) => std.test.assert_msg(false, "TLS fixture exited before readiness (exit $code)"),
+                .Some(.Signal { number }) => std.test.assert_msg(false, "TLS fixture stopped before readiness (signal $number)"),
+                .Some(.Unknown) => std.test.assert_msg(false, "TLS fixture exited before readiness (unknown status)"),
+                .None => {}
+            }
             fail std.sys.IoError { kind: .TimedOut, path: "TLS fixture readiness" }
         }
     }
@@ -54,7 +61,7 @@ priv fn fd_closed(fd: i32) -> bool needs { std.os.Libc } {
 }
 
 @target(os: "macos")
-@timeout(ms: 25_000)
+@timeout(ms: 85_000)
 test "native TLS failed open returns the live socket to the caller" {
     provide { std.sys.Net.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.os.Libc, Secure } {
         assert backend_version() > 0
@@ -71,6 +78,7 @@ test "native TLS failed open returns the live socket to the caller" {
                     assert error is .Request { kind: .Tls { kind: .Disabled, .. }, .. }
                     assert fd.borrow().raw_fd() == raw
                     assert !fd_closed(raw)
+                    std.sys.Net.send(fd, "X")?
                 }
             }
             assert fd_closed(raw)
@@ -80,7 +88,7 @@ test "native TLS failed open returns the live socket to the caller" {
 }
 
 @target(os: "macos")
-@timeout(ms: 25_000)
+@timeout(ms: 85_000)
 test "native TLS explicit close releases the socket before pool drain" {
     provide { std.sys.Net.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.os.Libc, Secure } {
         let peer = start_peer("verified")?
@@ -105,7 +113,7 @@ test "native TLS explicit close releases the socket before pool drain" {
 }
 
 @target(os: "macos")
-@timeout(ms: 25_000)
+@timeout(ms: 85_000)
 test "native TLS pool drain closes a stream left open" {
     provide { std.sys.Net.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.os.Libc, Secure } {
         let peer = start_peer("verified")?
@@ -129,27 +137,38 @@ test "native TLS pool drain closes a stream left open" {
 }
 
 @target(os: "macos")
-@timeout(ms: 45_000)
+@timeout(ms: 170_000)
 test "native TLS handshake rejection closes the socket before pool drain" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Secure } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, Secure } {
         let cases: Vec<(str, http.TlsErrorKind)> = [("wrong-name", .HostnameMismatch), ("untrusted", .BadCert)]
         for (mode, expected) in cases {
             let peer = start_peer(mode)?
             defer std.sys.IoChild.abort(move peer)
             let (port, roots) = peer_info(mut peer)?
-            provide { Verified(roots) } {
+            let sentinel = provide { Verified(roots) } {
                 let source = std.tasks.CancelSource.new()
                 defer std.tasks.CancelSource.close(move source)
                 let req = http.ClientRequest.get("https://localhost:$port/")
                 req.timeout.connect_ms = 3_000
+                // The dial allocates the next socket before it opens a poller.
+                let reservation = std.sys.Net.socket(.V4, .Stream)?
+                let raw = reservation.borrow().raw_fd()
+                std.sys.Net.close(move reservation)?
                 let result = try {
                     let stream = connect_https(mut req, source.token(), true)?
                     http.Tls.close(move stream)
                 }
                 let assert .Err(.Trust { kind }) = result
                 assert kind == expected
+                assert fd_closed(raw)
+                let sentinel = std.sys.Net.socket(.V4, .Stream)?
+                errdefer std.sys.Net.close_quiet(move sentinel)
+                assert sentinel.borrow().raw_fd() == raw
                 assert peer.wait_within(4_000_000_000)? == .Some(.Code { code: 0 })
+                move sentinel
             }
+            defer std.sys.Net.close_quiet(move sentinel)
+            assert !fd_closed(sentinel.borrow().raw_fd())
         }
     }
 }

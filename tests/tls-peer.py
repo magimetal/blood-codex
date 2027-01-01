@@ -35,24 +35,26 @@ def main(mode):
         peer, _ = listener.accept()
         with peer:
             peer.settimeout(6)
-            if mode != "open-failure":
-                # Keep the TCP socket to check for EOF even after a TLS alert.
-                with peer.dup() as transport:
-                    transport.settimeout(4)
-                    try:
-                        with server.wrap_socket(transport, server_side=True):
-                            if mode != "verified":
-                                raise SystemExit("The client accepted an invalid peer")
-                    except ssl.SSLError:
-                        if mode == "verified":
-                            raise
+            if mode == "open-failure":
+                if peer.recv(1) != b"X" or peer.recv(1) != b"":
+                    raise SystemExit("Expected a marker before the caller closed the socket")
+                return
+            # Keep the TCP socket to check for EOF even after a TLS alert.
+            with peer.dup() as transport:
+                transport.settimeout(4)
+                try:
+                    with server.wrap_socket(transport, server_side=True):
+                        if mode != "verified":
+                            raise SystemExit("The client accepted an invalid peer")
+                except ssl.SSLError:
+                    if mode == "verified":
+                        raise
             try:
                 while peer.recv(4096):
                     pass
             except ConnectionResetError:
                 # The client may close with unread TLS records still queued.
-                if mode == "open-failure":
-                    raise
+                pass
 
 
 if __name__ == "__main__":

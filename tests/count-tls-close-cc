@@ -1,0 +1,11 @@
+#!/bin/sh
+# Instrument only the adapter, and only when the pool-drain probe selects this wrapper.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for arg do
+    case "$arg" in
+        */secure.c|secure.c)
+            exec "$root/scripts/openssl-cc" -include "$root/tests/count-tls-close.h" "$@" ;;
+    esac
+done
+exec "$root/scripts/openssl-cc" "$@"

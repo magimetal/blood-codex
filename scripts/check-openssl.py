@@ -27,6 +27,14 @@ def certificate_progress(output):
     return progress[-512:] or "(no safe OpenSSL progress output)"
 
 
+def certificate_errors(stderr):
+    # OpenSSL error-stack lines may include private paths; retain only numeric codes.
+    codes = re.findall(r"(?m)^(?:[0-9a-fA-F]+:)?error:([0-9a-fA-F]{8}):", stderr or "")
+    if codes:
+        return "OpenSSL error codes: " + ", ".join(codes[-4:])
+    return "No standard OpenSSL error code in stderr."
+
+
 def certificate(prefix, tmp, name):
     cert, key = tmp / f"{name}.pem", tmp / f"{name}.key"
     try:
@@ -39,6 +47,7 @@ def certificate(prefix, tmp, name):
                          f"{certificate_progress(error.stderr)}") from None
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"OpenSSL certificate creation failed for {name} (exit {error.returncode}):\n"
+                         f"{certificate_errors(error.stderr)}\n"
                          f"{certificate_progress(error.stderr)}") from None
     return cert, key
 
@@ -102,6 +111,13 @@ def main():
         verify(probe, server, "hostname mismatch", "other.invalid", cert, -3)
         verify(probe, server, "untrusted peer", "localhost", wrong, -5)
         verify(probe, server, "missing CA file", "localhost", tmp / "absent.pem", 0)
+
+    # Run just the single-socket drain case with a counter on the adapter's close call site.
+    env = {**os.environ, "BLOOD_CC": str(ROOT / "tests/count-tls-close-cc"),
+           "BLOOD_NO_VERDICT_CACHE": "1"}
+    subprocess.run(["blood", "test", ".", "-k", "native TLS pool drain closes a stream left open"],
+                   cwd=ROOT, env=env, check=True, timeout=150)
+    print("PASS: Blood TLS pool drain closes the socket once", flush=True)
 
 
 if __name__ == "__main__":
