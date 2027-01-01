@@ -47,9 +47,12 @@ priv fn destination(c: Client, req: http.ClientRequest) -> str fails { Failure }
     fail Failure.Destination
 }
 
+// Keep the 16 MiB response bound. The reported limit incident had no response byte count.
+priv const MAX_RESPONSE_BYTES: u64 = 16_777_216
+
 priv fn Client.stream_config(c: Client) -> http.StreamConfig {
     // Blood permits a final CRLF beyond max_head_bytes. Bound the wire head to 64 KiB.
-    http.StreamConfig { max_head_bytes: 65_534, read_chunk_bytes: 16_384, max_body_bytes: .Some(16_777_216), allow_http: c.allow_loopback, allow_private_ips: c.allow_loopback }
+    http.StreamConfig { max_head_bytes: 65_534, read_chunk_bytes: 16_384, max_body_bytes: .Some(MAX_RESPONSE_BYTES), allow_http: c.allow_loopback, allow_private_ips: c.allow_loopback }
 }
 
 priv enum Submission { Login, Refresh { original: Identity }, Request { original: Identity } }
@@ -94,12 +97,23 @@ priv fn submitted(kind: Submission, error: Failure) -> Failure {
 }
 
 priv fn body_text(mut stream: http.HttpStream, cancel: std.tasks.CancelToken) -> str needs { Web } fails { Failure } {
-    let bound = if stream.is_ok() { 16_777_216u64 } else { 65_536u64 }
+    let success = stream.is_ok()
+    let bound = if success { MAX_RESPONSE_BYTES } else { 65_536u64 }
     let bytes = std.bytes.Bytes.new()
     loop {
         match (try stream.next_chunk_with_cancel(cancel)) {
             .Ok(.Some(chunk)) => {
-                if bytes.len() + chunk.len() > bound { fail Failure.Limit }
+                let room = bound - bytes.len()
+                if !success && chunk.len() >= room {
+                    bytes.push_bytes(chunk[..room])
+                    // The cap can cut a UTF-8 scalar. Keep only the valid prefix for classification.
+                    let end = std.bytes.utf8_safe_prefix_len(bytes, bytes.len())
+                    let prefix = bytes.view_of()[..end]
+                    return std.text.from_utf8_slice(prefix) catch {
+                        std.Malformed { at } => std.text.from_utf8_slice(prefix[..at]) ?? ""
+                    }
+                }
+                if chunk.len() > room { fail Failure.Limit }
                 bytes.push_bytes(chunk)
             }
             .Ok(.None) => break

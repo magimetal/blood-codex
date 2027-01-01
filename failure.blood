@@ -98,7 +98,8 @@ priv fn from_client(e: http.ClientError) -> Failure {
             .Transport { .. } | .BodyRead { .. } | .Dns { .. } => .Network { message: "connection interrupted" }
             _ => .Destination
         }
-        .Response { kind: .BodyTooLarge { .. }, .. } => .Limit
+        .Response { status, kind: .BodyTooLarge { .. }, .. } =>
+            if status >= 200 && status < 300 { .Limit } else { .Refused { status, message: "" } }
         .Response { .. } => .Reply { message: "invalid response" }
     }
 }

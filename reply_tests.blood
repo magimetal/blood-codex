@@ -1,0 +1,129 @@
+namespace codex
+
+priv layer ReplyFixture = { std.sys.SystemProcess, std.sys.MemFs, std.sys.Net.Live, std.sys.Poll.Live,
+                            std.sys.Clock.Live, std.tasks.PoolTasks }
+
+priv fn reply_port(mut peer: std.sys.IoChild) -> u16
+    needs { std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let output = std.bytes.Bytes.new()
+    loop {
+        let n = peer.read_stdout_within(mut output, 5_000_000_000)?
+        let text = output.to_str()?
+        if text.ends_with("\n") {
+            let port = std.num.parse_u64(text.trim())?
+            std.test.assert_msg(port > 0 && port <= 65535 && port != 1455, "Invalid reply fixture port")
+            return port.to_u16()
+        }
+        if n == 0 { fail std.sys.IoError { kind: .TimedOut, path: "reply fixture readiness" } }
+    }
+}
+
+priv fn check_reply_limit(case: str, attempts: u64, expected: Failure)
+    needs { std.test.Asserts, Web, std.sys.Process, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.Overflow, Failure } {
+    let cmd = std.sys.command("python3")
+    let requests = attempts + (if case == "unicode" { 1u64 } else { 0u64 })
+    cmd.args = ["-IB", "tests/reply-peer.py", case.clone(), "$requests"]
+    let peer = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    defer std.sys.IoChild.abort(move peer)
+    let port = reply_port(mut peer)?
+    let client = Client {
+        store: "/auth", allow_loopback: true, retry_ns: 0,
+        responses_url: "http://127.0.0.1:$port/reply"
+    }
+    let tokens = Tokens {
+        access: "synthetic", refresh: "synthetic", account_id: "fixture", expires_at_ms: std.u64.MAX
+    }
+    save_tokens(client, tokens)?
+    let source = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move source)
+    if case == "unicode" {
+        let req = http.ClientRequest.post(client.responses_url).with_text_body("x")
+        let stream = open(client, req, source.token(), .Request { original: identity_of(tokens) })?
+        defer http.HttpStream.close(move stream)
+        let prefix = body_text(mut stream, source.token())?
+        std.test.assert_msg(prefix.len() == 65_535 && prefix.ends_with("x"), "Expected a whole UTF-8 prefix")
+    }
+    let seen: u64 = 0
+    let result = try client.respond_observed(Request { model: "fixture", instructions: "", thread: "fixture", items: [] }, source.token(), { phase =>
+        if phase is .Attempt { seen += 1 }
+    }, { _ => () })
+    let .Err(failure) = result else {
+        std.test.assert_msg(false, "Expected the response to fail")
+        return
+    }
+    std.test.assert_msg(failure == expected, "Wrong response limit classification")
+    std.test.assert_eq("Responses attempts", seen, attempts)
+    std.test.assert_msg(peer.wait_within(4_000_000_000)? == .Some(.Code { code: 0 }),
+                        "Peer did not serve the expected request count")
+}
+
+@timeout(ms: 20_000)
+test "reply limit on a successful SSE stream does not retry" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("stream", 1, .Limit)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit on a 5xx error body preserves status and bounds retries" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("refusal", MAX_ATTEMPTS, .Refused { status: 503, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit on a declared oversized 5xx preserves status and bounds retries" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("declared", MAX_ATTEMPTS, .Refused { status: 503, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit keeps leading quota text for classification without retrying" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("quota", 1, .Quota)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cuts at a UTF-8 boundary without losing the refusal status" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("unicode", 1, .Refused { status: 422, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit on a declared oversized 429 uses ordinary rate retries" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("rate", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut usage_not_included stops after one attempt" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("structured-quota", 1, .Quota)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut quota code after 300 bytes beats a rate code" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("late-quota", 1, .Quota)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut rate_limit_exceeded overrides quota prose" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("structured-rate", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut escaped quota code in echoed text does not stop retries" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("escaped-code", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
+    }
+}

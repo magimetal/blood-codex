@@ -333,11 +333,25 @@ priv fn is_passing(f: Failure) -> bool {
         .Stream { kind: .Server } | .Stream { kind: .Rate } | .Stream { kind: .Interrupted } => true
         .Refused { status, message } => {
             if status != 429 { return status >= 500 }
-            if (try std.json.Value.parse(message)) is .Ok(root) && root.get_view("error") is .Some(error) {
-                let kind = text_at(error, "type") ?? ""
-                let code = text_at(error, "code") ?? ""
-                if quota_code(kind) || quota_code(code) { return false }
-                if code == "rate_limit_exceeded" || code == "slow_down" { return true }
+            if (try std.json.Value.parse(message)) is .Ok(root) {
+                if root.get_view("error") is .Some(error) {
+                    let kind = text_at(error, "type") ?? ""
+                    let code = text_at(error, "code") ?? ""
+                    if quota_code(kind) || quota_code(code) { return false }
+                    if code == "rate_limit_exceeded" || code == "slow_down" { return true }
+                }
+            } else {
+                // A cut body may still contain complete quoted codes. Skip escaped quotes in text.
+                let offset: u64 = 0
+                let rate = false
+                while std.text.find_byte_from(message, offset, { b => b == '"' }) is .Some(at) {
+                    let .Some(span) = std.json.scan_string_span(message, at, .Replace) else { break }
+                    let code = message[at + 1..span.end - 1]
+                    if quota_code(code) { return false }
+                    if code == "rate_limit_exceeded" || code == "slow_down" { rate = true }
+                    offset = span.end
+                }
+                if rate { return true }
             }
             let lower = std.text.ascii_lower_str(error_text(message))
             !lower.contains("quota") && !lower.contains("usage limit") && !lower.contains("usage_limit")
