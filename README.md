@@ -36,8 +36,8 @@ Review [secure.c](secure.c) before granting `allow_ffi`. The native `codex_ssl_*
 On Apple silicon macOS, install Apple command line tools and run `brew install openssl`. Clone the library outside your consumer project. Use the same `FULL_COMMIT_SHA` as in `package.blood`. Review the source and wrapper at that commit before building.
 
 ```sh
-git clone https://github.com/magimetal/blood-codex.git
-git -C blood-codex checkout --detach FULL_COMMIT_SHA
+git clone https://github.com/magimetal/blood-codex.git &&
+git -C blood-codex checkout --detach FULL_COMMIT_SHA &&
 export BLOOD_CC="$PWD/blood-codex/scripts/openssl-cc"
 ```
 

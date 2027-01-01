@@ -80,9 +80,9 @@ def lock_records(text):
     for record in re.findall(r"LockedDep\s*\{([^{}]*)\}", text):
         fields = re.findall(r"(?m)^\s+(\w+): (.+)$", record)
         entry = dict(fields)
-        name = entry["name"].strip('"')
-        if len(entry) != len(fields) or name in records:
-            raise SystemExit(f"Duplicate lock field or dependency: {name}")
+        name = entry.get("name", "").strip('"')
+        if not name or len(entry) != len(fields) or name in records:
+            raise SystemExit("Invalid package lock: missing name, duplicate field or duplicate dependency")
         records[name] = entry
     return records
 
@@ -95,15 +95,15 @@ def validate_lock(locked, library, url, pin):
     digest = codex.pop("hash", "")
     path = codex.pop("path", '"."')
     if codex != expected or path != '"."' or not re.fullmatch(r'"blake3:[a-f0-9]{64}"', digest):
-        raise SystemExit(f"Unexpected Codex dependency or lock permissions: {codex}")
+        raise SystemExit("Consumer lock does not match the Codex pin or its approved permissions")
     reference = lock_records(library)
     if set(records) != {*HTTP, "html"} or records.keys() != reference.keys():
         raise SystemExit("Unexpected packages in the library or consumer dependency graph")
     for name, entry in records.items():
         if (entry != reference[name] or entry.get("caps") != HTTP.get(name)
-                or entry["url"] != '"https://github.com/anomalyco/blood.git"'
+                or entry.get("url") != '"https://github.com/anomalyco/blood.git"'
                 or {"allow_ffi", "allow_callbacks"} & entry.keys()):
-            raise SystemExit(f"Unexpected transitive source or authority in the consumer lock: {entry}")
+            raise SystemExit(f"Consumer lock does not match the approved source or permissions for {name}")
 
 
 def main():
@@ -120,7 +120,13 @@ def main():
                BLOOD_TOOLCHAIN="0.0.29", BLOOD_TOOLCHAIN_AUTO="0")
 
     def git(*argv):
-        return subprocess.check_output(["git", *argv], cwd=ROOT, env=env, text=True)
+        try:
+            return subprocess.check_output(["git", *argv], cwd=ROOT, env=env, text=True,
+                                           stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            raise SystemExit(f"README source: git {argv[0]} failed (exit {error.returncode})") from None
+        except OSError:
+            raise SystemExit(f"README source: could not run git {argv[0]}") from None
 
     pin = git("rev-parse", "HEAD").strip()
     readme = git("show", f"{pin}:README.md")
@@ -128,7 +134,7 @@ def main():
     try:
         validate_install(manifest)
     except ValueError as error:
-        raise SystemExit(str(error)) from error
+        raise SystemExit(str(error)) from None
     if args.local:
         negative_controls(manifest)
     manifest = manifest.replace('"FULL_COMMIT_SHA"', f'"{pin}"')
@@ -162,40 +168,44 @@ def main():
         package = demo / "package.blood"
         package.write_text(manifest, encoding="utf-8")
         (demo / "main.blood").write_text(block(readme, "Example"), encoding="utf-8")
-        print(f"README consumer: {url} @ {pin}; project: {demo}; fresh package cache", flush=True)
+        print(f"README consumer: Codex @ {pin}; fresh package cache", flush=True)
 
-        def blood(*argv, capture=False):
-            cmd = ["blood", *argv]
-            print("+", " ".join(cmd), flush=True)
-            result = subprocess.run(cmd, cwd=demo, env=env, stdin=subprocess.DEVNULL, text=True,
-                                    stdout=subprocess.PIPE if capture else None,
-                                    stderr=subprocess.STDOUT if capture else None)
-            if capture:
-                print(result.stdout, end="", flush=True)
-            print(f"exit={result.returncode}", flush=True)
-            if not capture:
-                result.check_returncode()
-            return result
+        def blood(label, *argv, expect_unresolved=False):
+            try:
+                result = subprocess.run(["blood", *argv], cwd=demo, env=env, stdin=subprocess.DEVNULL,
+                                        text=True, errors="replace", stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT)
+            except OSError:
+                raise SystemExit(f"{label}: could not start Blood") from None
+            if expect_unresolved:
+                if result.returncode <= 0 or "magi.app" not in result.stdout:
+                    raise SystemExit(f"{label}: expected the source-free app dependency to fail resolution")
+            elif result.returncode:
+                raise SystemExit(f"{label}: blood {' '.join(argv)} failed (exit {result.returncode})")
+            print(f"PASS: {label}", flush=True)
 
-        blood("pkg", "lock")
+        blood("Generate the consumer lock", "pkg", "lock")
         lock = demo / "package.lock"
-        locked = lock.read_text(encoding="utf-8")
-        print(locked, end="", flush=True)
+        def read_lock():
+            try:
+                return lock.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                raise SystemExit("Could not read the consumer package lock") from None
+
+        locked = read_lock()
         validate_lock(locked, git("show", f"{pin}:package.lock"), url, pin)
 
         if args.local:
             # The local fixture must not be able to resolve an unpinned app package.
             package.write_text(with_app, encoding="utf-8")
-            result = blood("pkg", "lock", capture=True)
-            if result.returncode == 0 or "magi.app" not in result.stdout:
-                raise SystemExit("Expected the source-free app dependency to fail resolution")
+            blood("Reject the source-free dependency", "pkg", "lock", expect_unresolved=True)
             package.write_text(manifest, encoding="utf-8")
-            blood("pkg", "lock")
-            if lock.read_text(encoding="utf-8") != locked:
+            blood("Regenerate the consumer lock after the negative control", "pkg", "lock")
+            if read_lock() != locked:
                 raise SystemExit("Consumer lock changed after removing the negative control")
 
-        blood("check")
-        blood("run", "--release", "--frozen")
+        blood("Check the consumer", "check")
+        blood("Run the README example", "run", "--release", "--frozen")
 
 
 if __name__ == "__main__":
