@@ -99,3 +99,31 @@ test "reply limit on a declared oversized 429 uses ordinary rate retries" {
         check_reply_limit("rate", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
     }
 }
+
+@timeout(ms: 20_000)
+test "reply limit cut usage_not_included stops after one attempt" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("structured-quota", 1, .Quota)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut quota code after 300 bytes beats a rate code" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("late-quota", 1, .Quota)?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut rate_limit_exceeded overrides quota prose" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("structured-rate", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
+    }
+}
+
+@timeout(ms: 20_000)
+test "reply limit cut escaped quota code in echoed text does not stop retries" {
+    provide { Secure, ReplyFixture, Verified(SYSTEM_CA) } {
+        check_reply_limit("escaped-code", MAX_ATTEMPTS, .Refused { status: 429, message: "" })?
+    }
+}

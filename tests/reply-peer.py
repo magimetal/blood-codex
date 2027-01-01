@@ -1,12 +1,21 @@
 """Serve a bounded set of synthetic Responses replies on IPv4 loopback."""
 
+import errno
 from http.server import BaseHTTPRequestHandler
+import json
 from socketserver import TCPServer
 import sys
 
 
 ERROR_BYTES = 64 * 1024
 RESPONSE_BYTES = 16 * 1024 * 1024
+CUT_ERRORS = {
+    "structured-quota": {"type": "usage_not_included"},
+    "late-quota": {"code": "rate_limit_exceeded", "detail": "x" * 320,
+                   "type": "credit_balance_exhausted"},
+    "structured-rate": {"code": "rate_limit_exceeded", "detail": "quota"},
+    "escaped-code": {"echo": '"usage_not_included"', "detail": '"usage_not_included'},
+}
 
 
 class Peer(BaseHTTPRequestHandler):
@@ -17,8 +26,9 @@ class Peer(BaseHTTPRequestHandler):
             raise ValueError("unexpected fixture request")
         self.rfile.read(int(self.headers["Content-Length"]))
         case = self.server.case
-        self.send_response_only({"stream": 200, "refusal": 503, "declared": 503,
-                                 "quota": 429, "rate": 429, "unicode": 422}[case])
+        status = {"stream": 200, "refusal": 503, "declared": 503,
+                  "quota": 429, "rate": 429, "unicode": 422}
+        self.send_response_only(429 if case in CUT_ERRORS else status[case])
         self.send_header("Connection", "close")
         if case == "stream":
             self.send_header("Content-Type", "text/event-stream")
@@ -37,6 +47,8 @@ class Peer(BaseHTTPRequestHandler):
             body = b"x" * (ERROR_BYTES + 1)
             if case == "quota":
                 body = b"Quota exhausted: " + body
+            if case in CUT_ERRORS:
+                body = json.dumps({"error": {**CUT_ERRORS[case], "message": body.decode()}}).encode()
             if case == "unicode":
                 body = b"x" * (ERROR_BYTES - 1) + "€".encode()
             self.send_header("Content-Length", str(len(body)))
@@ -54,8 +66,12 @@ class Server(TCPServer):
 
     def handle_error(self, request, address):
         # The client can close as soon as it has hit its bound.
-        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
-            raise
+        error = sys.exc_info()[1]
+        if isinstance(error, (BrokenPipeError, ConnectionResetError)):
+            return
+        if isinstance(error, OSError) and error.errno == errno.EPROTOTYPE:
+            return
+        raise
 
     def handle_timeout(self):
         raise SystemExit("Timed out waiting for the next fixture request")
