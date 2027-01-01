@@ -33,7 +33,7 @@ The client needs a clock and scheduler for retries and cancellation, filesystem 
 
 Review [secure.c](secure.c) before granting `allow_ffi`. The native `codex_ssl_*` bindings use OpenSSL and macOS DNS-SD. Live connections require IPv4 and use `/etc/ssl/cert.pem`, not personal Keychain certificates.
 
-On Apple silicon macOS, install Apple command line tools and run `brew install openssl`. Clone the library outside your consumer project. Use the same `FULL_COMMIT_SHA` as in `package.blood`. Review the source and wrapper at that commit before building.
+On Apple silicon macOS, install Apple command line tools and run `brew install openssl`. The OpenSSL wrapper requires Apple Clang 17 or newer at `/usr/bin/clang`. Clone the library outside your consumer project. Use the same `FULL_COMMIT_SHA` as in `package.blood`. Review the source and wrapper at that commit before building.
 
 ```sh
 git clone https://github.com/magimetal/blood-codex.git &&
