@@ -88,7 +88,7 @@ uint64_t codex_ssl_open(uint64_t socket, const char *host, size_t n, const char 
     if (!identity || !p_SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, name) ||
         !p_SSL_set_fd(ssl, fd)) {
         p_SSL_free(ssl);
-        return 0; // HttpStream still owns fd
+        return 0; // The caller still owns fd and must close it.
     }
     return (uintptr_t)ssl;
 }
